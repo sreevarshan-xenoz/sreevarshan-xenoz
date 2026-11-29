@@ -1,0 +1,28 @@
+# sreevarshan-xenoz — Sree Varshan
+
+> Local-first software engineer building mostly in Rust: on-device coding agents, remote desktops for mobile, and autonomous research tools.
+
+Updated: 2026-11-29T16:11:32Z
+
+## Focus & Stack
+- Languages: Rust (primary), Python, TypeScript
+- Environment: Wayland / Hyprland, local GGUF/MLX inference, terminal UIs
+- Public footprint: 56 public repositories, 60 total stars, 16% Rust-primary
+- 90-day commit telemetry: 1411 solo commits, 339 co-authored/agent-assisted commits across 10 active repos
+
+## Weekly Dispatch
+- shipping across project-friday and friday-mobile — latest: merge pull request #606 from sreevarshan-xenoz/site…
+
+## Selected Public Projects
+- [xencode](https://github.com/sreevarshan-xenoz/xencode): local-first AI coding agent (565 files, RUST 99%)
+- [Pocketdesk](https://github.com/sreevarshan-xenoz/Pocketdesk): your desktop, on your phone (1376 files, RUST 78% · KOTLIN 19%)
+- [CodeHalo](https://github.com/sreevarshan-xenoz/codehalo): a HUD for AI coding agents (49 files, RUST 64% · QML 25%)
+- [metapak](https://github.com/sreevarshan-xenoz/metapak): one TUI for every package manager (87 files, RUST 85% · HTML 13%)
+- [Research Agent](https://github.com/sreevarshan-xenoz/Research-agent): research agent that writes LaTeX (293 files, PYTHON 75% · JAVASCRIPT 14%)
+- [LedgerMind](https://github.com/sreevarshan-xenoz/LedgerMind): finance-ops reconciliation agent (62 files, PYTHON 84% · HTML 16%)
+
+## Links
+- Portfolio: https://sreevarshan-peach.vercel.app/
+- GitHub: https://github.com/sreevarshan-xenoz
+- X: https://x.com/sreevarshan298
+- Email: mailto:sreevarshan1511@gmail.com

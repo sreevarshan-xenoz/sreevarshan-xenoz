@@ -53,8 +53,9 @@ PROJECTS = [  # public repos only: repo, display name, tagline (under ~33 charac
 ]
 BAND_WORDS = ["Local-first", "Rust", "Coding agents", "On-device AI", "Remote desktops", "Wayland", "Open source"]
 RULES = {  # section headers: name -> (label, note, when its spark first runs)
-    "work": ("FIG. 3 · SELECTED WORK", "SIX PUBLIC PROJECTS, EACH DRAWN FROM ITS OWN FILE TREE", 4.0),
+    "work": ("FIG. 3 · SELECTED WORK", "SIX PUBLIC PROJECTS, EACH DRAWN FROM ITS OWN FILE TREE + 30D GHOST RINGS", 4.0),
     "ship": ("FIG. 4 · WHEN I SHIP", "MY PUBLIC COMMITS, WEEK BY WEEK AND HOUR BY HOUR", 6.5),
+    "pulse": ("FIG. 5 · HUMAN × AGENT", "SOLO COMMITS VS CO-AUTHORED & AUTOMATED RUNS OVER 90 DAYS", 7.8),
 }
 SKIP_DIRS = {"node_modules", "target", "dist", "build", "vendor", ".git", "__pycache__", ".next", ".venv"}
 
@@ -151,13 +152,32 @@ def contribution_days():
     return days[-365:]
 
 
-def repo_data(repo):
-    meta = api(f"repos/{USER}/{repo}")
-    tree = api(f"repos/{USER}/{repo}/git/trees/{meta['default_branch']}?recursive=1")["tree"]
+def _tree_files(repo, ref):
+    tree = api(f"repos/{USER}/{repo}/git/trees/{ref}?recursive=1")["tree"]
     files = [(e["path"], e.get("size", 0)) for e in tree if e["type"] == "blob"]
-    files = [(p, s) for p, s in files if not SKIP_DIRS.intersection(p.split("/")[:-1])]
+    return [(p, s) for p, s in files if not SKIP_DIRS.intersection(p.split("/")[:-1])]
+
+
+def repo_data(repo, now):
+    meta = api(f"repos/{USER}/{repo}")
+    files = _tree_files(repo, meta["default_branch"])
+    prev_files = None
+    until = (now - dt.timedelta(days=30)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    try:
+        older = api(f"repos/{USER}/{repo}/commits?until={until}&per_page=1")
+        if older:
+            prev_files = _tree_files(repo, older[0]["sha"])
+    except (OSError, KeyError, IndexError):
+        prev_files = None
     langs = api(f"repos/{USER}/{repo}/languages")
-    return {"files": files, "langs": langs, "pushed": dt.datetime.fromisoformat(meta["pushed_at"].replace("Z", "+00:00"))}
+    return {
+        "files": files,
+        "prev_files": prev_files,
+        "langs": langs,
+        "pushed": dt.datetime.fromisoformat(meta["pushed_at"].replace("Z", "+00:00")),
+        "stars": meta.get("stargazers_count", 0),
+        "desc": meta.get("description") or "",
+    }
 
 
 def recent_commits(limit=8):
@@ -203,6 +223,133 @@ def commit_times(days=365, max_pages=30):
             if len(commits) < 100:
                 break
     return out
+
+
+_AGENT_MARKERS = ("co-authored-by:", "[bot]", "claude", "copilot", "cursor", "gemini", "codex", "aider", "xencode")
+
+
+def commit_telemetry(now, days=90):
+    """Daily human vs agent-assisted commit counts over the last `days` days."""
+    since = (now - dt.timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    repos = [r for r in api(f"users/{USER}/repos?type=owner&sort=pushed&per_page=100")
+             if not r["fork"] and not r.get("private") and r["pushed_at"] >= since]
+    start_day = (now - dt.timedelta(days=days - 1)).date()
+    human = [0] * days
+    agent = [0] * days
+    active_repos = set()
+    recent_msgs = []
+    week_cutoff = now - dt.timedelta(days=7)
+    seen = set()
+
+    for r in repos[:20]:
+        for page in range(1, 5):
+            try:
+                commits = api(f"repos/{USER}/{r['name']}/commits?since={since}&per_page=100&page={page}")
+            except urllib.error.HTTPError:
+                break
+            for c in commits:
+                sha = c["sha"]
+                if sha in seen:
+                    continue
+                seen.add(sha)
+                when = dt.datetime.fromisoformat(c["commit"]["author"]["date"].replace("Z", "+00:00"))
+                idx = (when.date() - start_day).days
+                if not (0 <= idx < days):
+                    continue
+                raw_msg = c["commit"]["message"]
+                low = raw_msg.lower()
+                author_login = ((c.get("author") or {}).get("login") or "").lower()
+                is_agent = any(m in low for m in _AGENT_MARKERS) or "[bot]" in author_login
+                if is_agent:
+                    agent[idx] += 1
+                else:
+                    human[idx] += 1
+                active_repos.add(r["name"])
+                if when >= week_cutoff:
+                    title = " ".join(raw_msg.splitlines()[0].split())
+                    recent_msgs.append((when, r["name"], title))
+            if len(commits) < 100:
+                break
+
+    recent_msgs.sort(reverse=True)
+    return {
+        "human": human,
+        "agent": agent,
+        "active_repos": len(active_repos),
+        "recent_7d": recent_msgs[:24],
+    }
+
+
+def repos_stats():
+    """Aggregate public repository counts and primary language share."""
+    repos = [r for r in api(f"users/{USER}/repos?type=owner&per_page=100")
+             if not r["fork"] and not r.get("private")]
+    by_lang = collections.Counter()
+    stars = 0
+    for r in repos:
+        stars += r.get("stargazers_count", 0)
+        lang = r.get("language")
+        if lang:
+            by_lang[lang] += 1
+    total_lang = sum(by_lang.values()) or 1
+    rust_pct = round(100 * by_lang.get("Rust", 0) / total_lang)
+    return {"count": len(repos), "stars": stars, "rust_pct": rust_pct, "top_langs": by_lang.most_common(3)}
+
+
+def weekly_dispatch(telemetry, fallback_commits):
+    """One-sentence editorial log of the week's work via GitHub Models, with deterministic fallback."""
+    items = telemetry["recent_7d"] or [(w, r, m) for w, r, m in fallback_commits[:8]]
+    if not items:
+        return "quiet week on public branches; building locally."
+
+    token = os.environ.get("GITHUB_TOKEN")
+    if token:
+        lines = "\n".join(f"- {repo}: {msg}" for _, repo, msg in items[:15])
+        payload = {
+            "model": "gpt-4o-mini",
+            "temperature": 0.4,
+            "max_tokens": 60,
+            "messages": [
+                {
+                    "role": "system",
+                    "content": (
+                        "Write a single concise, lowercase-editorial sentence (max 105 characters) summarizing "
+                        "these GitHub commits for a developer's profile logbook. Mention 1-2 repo names. No quotes, no emojis."
+                    ),
+                },
+                {"role": "user", "content": lines},
+            ],
+        }
+        req = urllib.request.Request(
+            "https://models.inference.ai.azure.com/chat/completions",
+            data=json.dumps(payload).encode(),
+            headers={
+                "Authorization": f"Bearer {token}",
+                "Content-Type": "application/json",
+                "User-Agent": USER,
+            },
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=10) as resp:
+                data = json.loads(resp.read())
+                text = " ".join(data["choices"][0]["message"]["content"].split()).strip('"\' ')
+                if 12 <= len(text) <= 115:
+                    return text
+        except (OSError, KeyError, IndexError, ValueError):
+            pass
+
+    repos_seen = []
+    for _, r, _ in items:
+        if r not in repos_seen:
+            repos_seen.append(r)
+        if len(repos_seen) == 2:
+            break
+    lead_msg = items[0][2].rstrip(".")
+    if len(lead_msg) > 52:
+        lead_msg = lead_msg[:51].rstrip() + "…"
+    if len(repos_seen) == 2:
+        return f"shipping across {repos_seen[0]} and {repos_seen[1]} — latest: {lead_msg.lower()}"
+    return f"active in {repos_seen[0]} — latest: {lead_msg.lower()}"
 
 
 # ---------------------------------------------------------------- type and path helpers
@@ -939,6 +1086,43 @@ def render_card(index, name, tagline, data, theme, now, serif):
 
     rfull = Rt + Ls + 10
     branches = "".join(f'<path d="{"".join(segs)}"/>' for _, segs in sorted(by_depth.items()))
+
+    ghost_svg = ""
+    prev_files = data.get("prev_files")
+    if prev_files:
+        g_root = build_tree(prev_files)
+        g_leaves, g_nodes = [], []
+
+        def g_walk(node, depth, parent):
+            g_nodes.append((depth, parent, node))
+            kids = node.get("children")
+            if kids is None:
+                node["first"] = node["last"] = len(g_leaves)
+                g_leaves.append(node)
+                return
+            ordered = sorted(kids.items(), key=lambda kv: ("children" not in kv[1], kv[0].lower()))
+            for _, child in ordered:
+                g_walk(child, depth + 1, node)
+            node["first"] = ordered[0][1]["first"] if ordered else len(g_leaves)
+            node["last"] = ordered[-1][1]["last"] if ordered else len(g_leaves)
+
+        g_walk(g_root, 0, None)
+        gn = max(len(g_leaves), 1)
+        g_segs = []
+        for depth, parent, node in g_nodes:
+            if parent is None:
+                continue
+            a_c = -90 + 360 * ((node["first"] + node["last"]) / 2 + 0.5) / gn
+            r_c = Rt * 0.86 * min(1.0, depth / depth_ref) ** 0.85
+            r_p = Rt * 0.86 * min(1.0, (depth - 1) / depth_ref) ** 0.85
+            a_p = (-90 + 360 * ((parent["first"] + parent["last"]) / 2 + 0.5) / gn) if depth > 1 else a_c
+            rm = (r_p + r_c) / 2
+            p0, c1, c2, p3 = pt(cx, cy, r_p, a_p), pt(cx, cy, rm, a_p), pt(cx, cy, rm, a_c), pt(cx, cy, r_c, a_c)
+            g_segs.append(f"M{nums(*p0)}c{nums(c1[0] - p0[0], c1[1] - p0[1], c2[0] - p0[0], c2[1] - p0[1], p3[0] - p0[0], p3[1] - p0[1])}")
+        ghost_svg = (
+            f'<g fill="none" stroke="{th["faint"]}" stroke-width="0.7" stroke-opacity="0.55" '
+            f'stroke-dasharray="2 3" stroke-linecap="round"><path d="{"".join(g_segs)}"/></g>'
+        )
     doc.defs += [
         heat_gradient("heat", cx, cy, 0, Rt + Ls, th.get("card_heat", th["heat"])),
         f'<path id="sk" d="{"".join(spikes)}"/>',  # every spike, drawn three times below by reference
@@ -952,10 +1136,11 @@ def render_card(index, name, tagline, data, theme, now, serif):
 
     title, tw, _ = serif.run(name, 28, 432, 48)
     files = len(data["files"])
-    meta = f"{files:,} FILES · PUSHED {ago(data['pushed'], now)}"
+    delta = f" ({files - len(prev_files):+d} 30D)" if prev_files is not None and files != len(prev_files) else ""
+    meta = f"{files:,} FILES{delta} · PUSHED {ago(data['pushed'], now)}"
     type_start, cps = D + 0.85, 38
     doc.body = [
-        f'<g class="tree"><g fill="none" stroke="{th["branch"]}" stroke-width="{f1(branch_w)}" stroke-opacity="{max(0.12, 0.65 * density):.2f}" '
+        f'<g class="tree">{ghost_svg}<g fill="none" stroke="{th["branch"]}" stroke-width="{f1(branch_w)}" stroke-opacity="{max(0.12, 0.65 * density):.2f}" '
         f'stroke-linecap="round">{branches}</g>'
         f'<use href="#sk" fill="none" stroke="url(#heat)" stroke-width="{f1(spike_w + 3)}" stroke-opacity="{0.16 if th["glow"] else 0.08}" stroke-linecap="round"/>'
         f'<use href="#sk" fill="none" stroke="url(#heat)" stroke-width="{f1(spike_w)}" stroke-linecap="round"/></g>',
@@ -1170,6 +1355,155 @@ def render_fin(theme, italic, now):
     return doc.render(f"Let's build something that runs on your machine. {email.lower()}")
 
 
+# ---------------------------------------------------------------- Weekly Dispatch, Fig. 5 Pulse, Colophon, llms.txt
+
+def _wrap_line(text, limit=76):
+    if len(text) <= limit:
+        return [text]
+    cut = text.rfind(" ", 0, limit)
+    if cut <= 20:
+        cut = limit
+    return [text[:cut].strip(), text[cut:].strip()]
+
+
+def render_dispatch(text, theme, now):
+    th = THEMES[theme]
+    lines = _wrap_line(text, 76)[:2]
+    h = 96 if len(lines) == 2 else 78
+    doc = Doc(1000, h)
+    doc.body = [
+        f'<rect x="0.5" y="0.5" width="999" height="{h - 1}" rx="6" fill="none" stroke="{th["faint"]}" stroke-opacity="0.7"/>',
+        f'<circle class="fd" style="--t:0.5s" cx="24" cy="24" r="3.2" fill="{th["trace"]}"/>',
+        f'<circle class="ping" style="--t:0.6s" cx="24" cy="24" r="4" fill="none" stroke="{th["trace"]}" stroke-width="1.2"/>',
+        typed(doc, f"NIGHTLY DISPATCH · {day(now.date())}", 38, 28, 11, th["dim"], 0.6, 1.4, family="MM", cps=72),
+        typed(doc, "AUTO-LOGBOOK", 976, 28, 11, th["faint"], 0.9, 1.4, anchor="end", cps=72),
+    ]
+    for i, line in enumerate(lines):
+        doc.body.append(typed(doc, line, 24, 54 + i * 22, 14, th["ink"], 1.1 + i * 0.45, 0.2, cps=64))
+    return doc.render(f"Weekly dispatch: {text}")
+
+
+def _smooth_wave(vals, x0, x1, y_base, amp, max_v):
+    n = len(vals)
+    pts = [(x0 + (x1 - x0) * i / max(n - 1, 1), y_base - amp * (v / max_v)) for i, v in enumerate(vals)]
+    d = [f"M{nums(*pts[0])}"]
+    for i in range(1, len(pts)):
+        px, py = pts[i - 1]
+        cx, cy = pts[i]
+        mx = (px + cx) / 2
+        d.append(f"C{nums(mx, py, mx, cy, cx, cy)}")
+    return "".join(d), pts
+
+
+def render_pulse(telemetry, theme, now):
+    th = THEMES[theme]
+    human, agent = telemetry["human"], telemetry["agent"]
+    doc = Doc(1000, 240)
+    x0, x1, y_base, amp = 24, 976, 184, 118
+    peak = max(max(human, default=1), max(agent, default=1), 1)
+
+    h_path, _ = _smooth_wave(human, x0, x1, y_base, amp, peak)
+    a_path, _ = _smooth_wave(agent, x0, x1, y_base, amp, peak)
+    h_area = f"{h_path}L{x1} {y_base}L{x0} {y_base}Z"
+
+    doc.defs += [
+        f'<linearGradient id="pmolten" x1="0" y1="0" x2="1" y2="0">'
+        + "".join(f'<stop offset="{o}" stop-color="{c}"/>' for o, c in zip((0, 0.45, 0.8, 1), th["molten"]))
+        + "</linearGradient>",
+        f'<linearGradient id="pfill" x1="0" y1="0" x2="0" y2="1">'
+        f'<stop offset="0" stop-color="{th["trace"]}" stop-opacity="{0.22 if th["glow"] else 0.14}"/>'
+        f'<stop offset="1" stop-color="{th["trace"]}" stop-opacity="0"/></linearGradient>',
+    ]
+
+    ticks = []
+    for label, frac in (("90D AGO", 0.0), ("60D", 0.333), ("30D", 0.667), ("TODAY", 1.0)):
+        tx = x0 + (x1 - x0) * frac
+        anchor = "start" if frac == 0 else "end" if frac == 1 else "middle"
+        ticks.append(f'<line x1="{f1(tx)}" y1="54" x2="{f1(tx)}" y2="{y_base}" stroke="{th["faint"]}" stroke-opacity="0.45" stroke-dasharray="2 4"/>')
+        ticks.append(f'<text class="m fd" style="--t:1.1s" x="{f1(tx)}" y="206" font-size="10" text-anchor="{anchor}" fill="{th["dim"]}">{doc.mono("M", label)}</text>')
+
+    solo_tot, agent_tot = sum(human), sum(agent)
+    legend = (
+        f'<circle cx="28" cy="24" r="3.5" fill="{th["trace"]}"/>'
+        f'<text class="mm fd" style="--t:0.8s" x="39" y="28" font-size="11" fill="{th["ink"]}">{doc.mono("MM", f"SOLO {solo_tot}")}</text>'
+        f'<line x1="126" y1="24" x2="144" y2="24" stroke="{th["branch"]}" stroke-width="2" stroke-dasharray="4 3"/>'
+        f'<text class="mm fd" style="--t:0.9s" x="152" y="28" font-size="11" fill="{th["dim"]}">{doc.mono("MM", f"CO-AUTHORED / AGENT {agent_tot}")}</text>'
+        f'<text class="m fd" style="--t:1.0s" x="976" y="28" font-size="11" text-anchor="end" fill="{th["dim"]}">{doc.mono("M", f"{telemetry["active_repos"]} ACTIVE REPOS · 90D")}</text>'
+    )
+
+    doc.body = ticks + [
+        f'<line x1="{x0}" y1="{y_base}" x2="{x1}" y2="{y_base}" stroke="{th["faint"]}"/>',
+        f'<path class="fd" style="--t:1.2s" d="{h_area}" fill="url(#pfill)"/>',
+        f'<path class="pw" pathLength="1" d="{h_path}" fill="none" stroke="url(#pmolten)" stroke-width="2.2" stroke-linecap="round"/>',
+        f'<path class="pa" pathLength="1" d="{a_path}" fill="none" stroke="{th["branch"]}" stroke-width="1.6" stroke-dasharray="5 4" stroke-linecap="round"/>',
+        legend,
+    ]
+    doc.css.append(
+        f".pw{{animation:grow 1.9s {OUT} .7s backwards}}"
+        f".pa{{animation:grow 1.9s {OUT} 1.0s backwards}}"
+    )
+    return doc.render(f"Human versus agent-assisted commit pulse over 90 days: {solo_tot} solo, {agent_tot} co-authored.")
+
+
+def render_colophon(stats, theme, now):
+    th = THEMES[theme]
+    doc = Doc(1000, 96)
+    cols = [
+        ("TARGET METAL", "WAYLAND · HYPRLAND · LOCAL GGUF/MLX"),
+        ("PUBLIC REPOS", f"{stats['count']} REPOS · {stats['stars']} STARS"),
+        ("PRIMARY SHARE", f"RUST {stats['rust_pct']}% · LOCAL-FIRST"),
+        ("RUNTIME POLICY", "ZERO CLOUD LOCK-IN"),
+    ]
+    doc.body = [
+        f'<line x1="0" y1="8" x2="1000" y2="8" stroke="{th["faint"]}"/>',
+        f'<line x1="0" y1="88" x2="1000" y2="88" stroke="{th["faint"]}"/>',
+    ]
+    for idx, (k, v) in enumerate(cols):
+        x = 250 * idx + 12
+        if idx > 0:
+            doc.body.append(f'<line x1="{250 * idx}" y1="20" x2="{250 * idx}" y2="76" stroke="{th["faint"]}" stroke-opacity="0.6"/>')
+        doc.body.append(typed(doc, k, x, 36, 10, th["dim"], 0.6 + idx * 0.15, 1.3, cps=70))
+        doc.body.append(typed(doc, v, x, 62, 12, th["ink"] if idx != 3 else th["trace"], 0.85 + idx * 0.15, 0.5, family="MM", cps=60))
+    return doc.render(f"Colophon: {stats['count']} public repos, {stats['rust_pct']}% Rust, local-first stack.")
+
+
+def write_llms_txt(out, projects_info, stats, dispatch_text, telemetry, now):
+    lines = [
+        f"# {USER} — Sree Varshan",
+        "",
+        "> Local-first software engineer building mostly in Rust: on-device coding agents, remote desktops for mobile, and autonomous research tools.",
+        "",
+        f"Updated: {now.strftime('%Y-%m-%dT%H:%M:%SZ')}",
+        "",
+        "## Focus & Stack",
+        "- Languages: Rust (primary), Python, TypeScript",
+        "- Environment: Wayland / Hyprland, local GGUF/MLX inference, terminal UIs",
+        f"- Public footprint: {stats['count']} public repositories, {stats['stars']} total stars, {stats['rust_pct']}% Rust-primary",
+        f"- 90-day commit telemetry: {sum(telemetry['human'])} solo commits, {sum(telemetry['agent'])} co-authored/agent-assisted commits across {telemetry['active_repos']} active repos",
+        "",
+        "## Weekly Dispatch",
+        f"- {dispatch_text}",
+        "",
+        "## Selected Public Projects",
+    ]
+    for repo, name, tagline, data in projects_info:
+        langs = lang_summary(data["langs"]) or "N/A"
+        lines.append(f"- [{name}](https://github.com/{USER}/{repo}): {tagline} ({len(data['files'])} files, {langs})")
+    lines += [
+        "",
+        "## Links",
+        "- Portfolio: https://sreevarshan-peach.vercel.app/",
+        "- GitHub: https://github.com/sreevarshan-xenoz",
+        "- X: https://x.com/sreevarshan298",
+        "- Email: mailto:sreevarshan1511@gmail.com",
+        "",
+    ]
+    content = "\n".join(lines)
+    (out / "llms.txt").write_text(content, encoding="utf-8")
+    if out.resolve() != Path(".").resolve():
+        Path("llms.txt").write_text(content, encoding="utf-8")
+
+
 # ---------------------------------------------------------------- main
 
 def main():
@@ -1180,19 +1514,28 @@ def main():
     days = contribution_days()
     commits = recent_commits()
     times = commit_times()
+    telemetry = commit_telemetry(now)
+    stats = repos_stats()
+    dispatch_text = weekly_dispatch(telemetry, commits)
     for theme in THEMES:
         (out / f"year-{theme}.svg").write_text(render_year(days, theme, serif, italic), encoding="utf-8")
         (out / f"band-{theme}.svg").write_text(render_band(commits, theme, italic, now), encoding="utf-8")
+        (out / f"dispatch-{theme}.svg").write_text(render_dispatch(dispatch_text, theme, now), encoding="utf-8")
         (out / f"ridge-{theme}.svg").write_text(render_ridge(times, theme, serif, italic, now), encoding="utf-8")
+        (out / f"pulse-{theme}.svg").write_text(render_pulse(telemetry, theme, now), encoding="utf-8")
+        (out / f"colophon-{theme}.svg").write_text(render_colophon(stats, theme, now), encoding="utf-8")
         (out / f"fin-{theme}.svg").write_text(render_fin(theme, italic, now), encoding="utf-8")
         for name, (label, note, spark_at) in RULES.items():
             (out / f"rule-{name}-{theme}.svg").write_text(render_rule(label, note, theme, spark_at), encoding="utf-8")
+    projects_info = []
     for i, (repo, name, tagline) in enumerate(PROJECTS, 1):
-        data = repo_data(repo)
+        data = repo_data(repo, now)
+        projects_info.append((repo, name, tagline, data))
         for theme in THEMES:
             (out / f"card-{repo.lower()}-{theme}.svg").write_text(
                 render_card(i, name, tagline, data, theme, now, serif), encoding="utf-8")
-    print(f"wrote {len(list(out.glob('*.svg')))} files to {out}")
+    write_llms_txt(out, projects_info, stats, dispatch_text, telemetry, now)
+    print(f"wrote {len(list(out.glob('*.svg')))} svgs + llms.txt to {out}")
 
 
 if __name__ == "__main__":

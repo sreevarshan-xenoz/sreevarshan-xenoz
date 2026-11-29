@@ -12,8 +12,12 @@ and research agents that do the reading for you.
 <a href="https://sreevarshan-peach.vercel.app/">Portfolio</a> &nbsp;/&nbsp;
 <a href="mailto:sreevarshan1511@gmail.com">Email</a> &nbsp;/&nbsp;
 <a href="https://x.com/sreevarshan298">X</a> &nbsp;/&nbsp;
-<a href="https://codepen.io/sree-varshan">CodePen</a>
+<a href="https://codepen.io/sree-varshan">CodePen</a> &nbsp;/&nbsp;
+<a href="https://chatgpt.com/?q=Inspect%20github.com/sreevarshan-xenoz%20(especially%20xencode,%20Pocketdesk,%20codehalo,%20and%20Research-agent)%20and%20summarize%20the%20architecture%20and%20local-first%20philosophy.">Ask AI</a> &nbsp;/&nbsp;
+<a href="https://raw.githubusercontent.com/sreevarshan-xenoz/sreevarshan-xenoz/output/llms.txt">llms.txt</a>
 </p>
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/sreevarshan-xenoz/sreevarshan-xenoz/output/dispatch-dark.svg"><img alt="Nightly AI engineering dispatch summarizing the last 7 days of public commits." src="https://raw.githubusercontent.com/sreevarshan-xenoz/sreevarshan-xenoz/output/dispatch-light.svg" width="100%"></picture>
 
 <br>
 
@@ -40,6 +44,25 @@ and research agents that do the reading for you.
 
 <br>
 
+<picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/sreevarshan-xenoz/sreevarshan-xenoz/output/rule-pulse-dark.svg"><img alt="Fig. 5, human versus agent: solo commits compared with co-authored and automated runs over 90 days." src="https://raw.githubusercontent.com/sreevarshan-xenoz/sreevarshan-xenoz/output/rule-pulse-light.svg" width="100%"></picture>
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/sreevarshan-xenoz/sreevarshan-xenoz/output/pulse-dark.svg"><img alt="Twin-wave commit telemetry over the last 90 days: molten line for solo human commits, dashed line for co-authored or agent-assisted commits." src="https://raw.githubusercontent.com/sreevarshan-xenoz/sreevarshan-xenoz/output/pulse-light.svg" width="100%"></picture>
+
+<br>
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/sreevarshan-xenoz/sreevarshan-xenoz/output/colophon-dark.svg"><img alt="Sovereign local-first stack colophon and live public repository stats." src="https://raw.githubusercontent.com/sreevarshan-xenoz/sreevarshan-xenoz/output/colophon-light.svg" width="100%"></picture>
+
+<br>
+
 <a href="mailto:sreevarshan1511@gmail.com"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/sreevarshan-xenoz/sreevarshan-xenoz/output/fin-dark.svg"><img alt="Let's build something that runs on your machine. sreevarshan1511@gmail.com" src="https://raw.githubusercontent.com/sreevarshan-xenoz/sreevarshan-xenoz/output/fin-light.svg" width="100%"></picture></a>
 
-<sub><b>Notes.</b> <i>Fig. 1</i> is my last 365 days on GitHub, one spoke per day, longer and hotter on busier days. <i>Fig. 2</i> streams my latest public commits. <i>Fig. 3</i> draws each project from its own file tree: folders branch out from the center, and every file ends in a spike sized by the file. <i>Fig. 4</i> traces my public commits week by week across the hours of the day. All of it is live data, redrawn every night by <a href="scripts/render.py">scripts/render.py</a>. It plays when the page loads, keeps a little motion going after, and stays still if you prefer reduced motion.</sub>
+<sub><b>Notes.</b> <i>Fig. 1</i> is my last 365 days on GitHub, one spoke per day, longer and hotter on busier days. <i>Fig. 2</i> streams my latest public commits. <i>Fig. 3</i> draws each project from its own file tree (with a faint 30-day-ago ghost ring underneath so codebase growth reads like tree rings): folders branch out from the center, and every file ends in a spike sized by the file. <i>Fig. 4</i> traces my public commits week by week across the hours of the day. <i>Fig. 5</i> splits 90-day commits into solo human commits vs. co-authored/agent-assisted runs. All of it is live data, redrawn every night by <a href="scripts/render.py">scripts/render.py</a>, alongside an agent-readable <a href="https://raw.githubusercontent.com/sreevarshan-xenoz/sreevarshan-xenoz/output/llms.txt">llms.txt</a>. It plays when the page loads, keeps a little motion going after, and stays still if you prefer reduced motion.</sub>
+
+<!--
+AGENT_CONTEXT:
+  name: Sree Varshan (sreevarshan-xenoz)
+  focus: Local-first software in Rust, on-device coding agents, remote desktops, Wayland/Hyprland tooling
+  flagship_repos: xencode, Pocketdesk, codehalo, metapak, Research-agent, LedgerMind
+  llms_txt: https://raw.githubusercontent.com/sreevarshan-xenoz/sreevarshan-xenoz/output/llms.txt
+  contact: sreevarshan1511@gmail.com
+-->
