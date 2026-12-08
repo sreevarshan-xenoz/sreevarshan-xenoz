@@ -152,6 +152,50 @@ function readProject(project, theme, index, total) {
 
 const level = (depth, max) => fmt(reliefHeight * (.43 - depth / max), 2);
 
+// Drawing precision. The trees are drawn at about two thirds of their source size
+// with a stroke of a unit or more, so outside the tight fan around the root a whole
+// unit is far below a pixel. Every point is snapped by the same rule from its own
+// position, which keeps a branch's end exactly on the start of the next one.
+const fineRadius = 25;
+const snap = ([x, y]) => Math.hypot(x - treeCentre[0], y - treeCentre[1]) < fineRadius
+  ? [fmt(x), fmt(y)] : [Math.round(x), Math.round(y)];
+const compact = numbers => numbers.reduce((text, n) => text + (text === '' || n < 0 ? '' : ' ') + n, '');
+
+function lightBranches(d) {
+  return d.split('M').slice(1).map(segment => {
+    const [x, y, ax, ay, bx, by, dx, dy] = segment.match(/-?[\d.]+/g).map(Number);
+    const start = snap([x, y]);
+    const rel = point => snap(point).map((value, axis) => fmt(value - start[axis]));
+    return `M${start[0]} ${start[1]}c${compact([...rel([x + ax, y + ay]), ...rel([x + bx, y + by]), ...rel([x + dx, y + dy])])}`;
+  }).join('');
+}
+
+// A file tip lying along another one, over the same stretch of the same ray, adds
+// nothing to the picture. Rays closer together than a fraction of the stroke are the same.
+const sameRay = .35;
+function lightTips(paths) {
+  const tips = paths.map(d => {
+    const [x, y, dx, dy] = d.match(/-?[\d.]+/g).map(Number);
+    const from = Math.hypot(x - treeCentre[0], y - treeCentre[1]);
+    const to = Math.hypot(x + dx - treeCentre[0], y + dy - treeCentre[1]);
+    const ray = Math.round(Math.atan2(y + dy - treeCentre[1], x + dx - treeCentre[0]) * Math.max(to, 20) / sameRay);
+    return { x, y, dx, dy, ray, from: Math.min(from, to), to: Math.max(from, to), keep: true };
+  });
+  const byRay = new Map();
+  for (const tip of tips) byRay.set(tip.ray, [...(byRay.get(tip.ray) ?? []), tip]);
+  for (const group of byRay.values()) {
+    let reach = -Infinity;
+    for (const tip of group.sort((a, b) => a.from - b.from || a.to - b.to)) {
+      if (tip.to <= reach + .2) tip.keep = false; else reach = Math.max(reach, tip.to);
+    }
+  }
+  return tips.filter(tip => tip.keep).map(({ x, y, dx, dy }) => {
+    const start = snap([x, y]);
+    const end = snap([x + dx, y + dy]);
+    return `M${start[0]} ${start[1]}l${compact([fmt(end[0] - start[0]), fmt(end[1] - start[1])])}`;
+  }).join('');
+}
+
 // The tree as a stack of decks: deck n holds the folders and files n levels down.
 // Only the decks themselves animate one by one. The dashed rings, the risers and
 // the depth bars are each a single element per project, placed for the settled
@@ -169,8 +213,8 @@ function makeRelief(project, index) {
     `<circle cx="${cx}" cy="${fmt(cy + level(depth, max) / squash)}" r="${treeRadius}"${depth === max ? ' class="xr-rim"' : ''}/>`).join('');
   const lines = layers.map(({ depth, branches, files }) =>
     `<g class="xr-plane" style="--deck:${level(depth, max)}px;--d:${depth}"><g class="xr-layer">
-      <path class="xr-branches" d="${branches}"/>
-      ${files.length ? `<path class="xr-tips" d="${files.join('')}"/>` : ''}
+      <path class="xr-branches" d="${lightBranches(branches)}"/>
+      ${files.length ? `<path class="xr-tips" d="${lightTips(files)}"/>` : ''}
     </g></g>`).join('');
   // A riser drops from where a folder starts on one deck to its parent on the deck below.
   const anchors = layers.flatMap(({ depth, starts }) => {
@@ -256,7 +300,7 @@ function backInOut(t, pull = 1.15) {
 }
 
 // Where one spoke is, `e` of the way from its day on the ring to its file tip.
-function flightPose(spoke, tree, heading, e) {
+function flightPose(spoke, tree, heading, e, whole = false) {
   const side = Math.sign(Math.cos(heading)) || 1;
   const swoop = 22 * side * Math.sin(Math.PI * clamp(e));
   const centre = polar(swoop, heading + Math.PI / 2, [mix(hero[0], tree.x, e), mix(hero[1], tree.y, e)]);
@@ -269,7 +313,9 @@ function flightPose(spoke, tree, heading, e) {
   const curl = 9 * spoke.side * Math.sin(Math.PI * clamp(e));
   const normal = angleFrom(...end, ...start) + Math.PI / 2;
   const control = polar(curl, normal, [(start[0] + end[0]) / 2, (start[1] + end[1]) / 2]);
-  return `M${pair(...start)}Q${pair(...control)} ${pair(...end)}`;
+  // Poses in the air are whole pixels; the first and last must stay exact to meet the ring and the trees.
+  const at = whole ? point => point.map(Math.round).join(' ') : point => pair(...point);
+  return `M${at(start)}Q${at(control)} ${at(end)}`;
 }
 
 // Every day belongs to the project it points at. Its wedge of days is mapped,
@@ -325,7 +371,8 @@ function makeSectors(spokes, trees, colors) {
     const geometry = Array.from({ length: poses }, (_, pose) => {
       const t = pose / (poses - 1);
       const d = flights.map(flight =>
-        flightPose(flight, tree, heading, backInOut(clamp(t * (1 + peel) - peel * (1 - flight.delay))))).join('');
+        flightPose(flight, tree, heading, backInOut(clamp(t * (1 + peel) - peel * (1 - flight.delay))),
+          pose > 0 && pose < poses - 1)).join('');
       return `--p${pose}:path('${d}')`;
     }).join(';');
     tints.push(`<path class="xr-tint" stroke="${color}" d="${flights.map(flight => flight.line).join('')}"/>`);
