@@ -34,6 +34,8 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+from featured import select_featured
+
 import uharfbuzz as hb
 from fontTools import subset
 from fontTools.pens.svgPathPen import SVGPathPen
@@ -152,24 +154,27 @@ def contribution_days():
     return days[-365:]
 
 
-def _tree_files(repo, ref):
-    tree = api(f"repos/{USER}/{repo}/git/trees/{ref}?recursive=1")["tree"]
+def _tree_files(repo, ref, owner=USER):
+    tree = api(f"repos/{owner}/{repo}/git/trees/{ref}?recursive=1")["tree"]
     files = [(e["path"], e.get("size", 0)) for e in tree if e["type"] == "blob"]
     return [(p, s) for p, s in files if not SKIP_DIRS.intersection(p.split("/")[:-1])]
 
 
-def repo_data(repo, now):
-    meta = api(f"repos/{USER}/{repo}")
-    files = _tree_files(repo, meta["default_branch"])
+def repo_data(repo, now, owner=USER):
+    prefix = f"repos/{owner}/{repo}"
+    meta = api(prefix)
+    if meta.get("private"):
+        raise ValueError(f"Cannot render a private repository: {owner}/{repo}")
+    files = _tree_files(repo, meta["default_branch"], owner)
     prev_files = None
     until = (now - dt.timedelta(days=30)).strftime("%Y-%m-%dT%H:%M:%SZ")
     try:
-        older = api(f"repos/{USER}/{repo}/commits?until={until}&per_page=1")
+        older = api(f"{prefix}/commits?until={until}&per_page=1")
         if older:
-            prev_files = _tree_files(repo, older[0]["sha"])
+            prev_files = _tree_files(repo, older[0]["sha"], owner)
     except (OSError, KeyError, IndexError):
         prev_files = None
-    langs = api(f"repos/{USER}/{repo}/languages")
+    langs = api(f"{prefix}/languages")
     return {
         "files": files,
         "prev_files": prev_files,
@@ -1506,6 +1511,45 @@ def write_llms_txt(out, projects_info, stats, dispatch_text, telemetry, now):
 
 # ---------------------------------------------------------------- main
 
+def folder_count(files):
+    """Folders that hold at least one file, from the (path, size) list the cards are drawn from."""
+    return len({parent for path, _ in files for parent in
+                ("/".join(path.split("/")[:i]) for i in range(1, path.count("/") + 1))})
+
+
+def render_featured(out, now, serif, cached):
+    """Generate cards and link metadata from one selection for the X-ray artwork."""
+    out.mkdir(parents=True, exist_ok=True)
+    featured = []
+    for repo in select_featured(_request, USER, now):
+        owner, name = repo["owner"]["login"], repo["name"]
+        key = (owner.lower(), name.lower())
+        try:
+            data = cached[key] if key in cached else repo_data(name, now, owner)
+        except ValueError:
+            continue
+        except urllib.error.HTTPError as error:
+            if error.code not in (404, 409, 451):
+                raise
+            continue
+        if not data["files"]:
+            continue
+        index = len(featured) + 1
+        description = " ".join((repo["description"] or "").split())
+        tagline = description if len(description) <= 34 else description[:31].rstrip() + "…"
+        asset = f"featured-{index}"
+        for theme in THEMES:
+            (out / f"{asset}-{theme}.svg").write_text(
+                render_card(index, name, tagline, data, theme, now, serif), encoding="utf-8")
+        featured.append({
+            "name": name, "description": description, "url": repo["url"],
+            "asset": asset, "source": repo["source"], "folders": folder_count(data["files"]),
+        })
+        if index == 6:
+            break
+    (out / "featured.json").write_text(json.dumps(featured, ensure_ascii=False), encoding="utf-8")
+
+
 def main():
     out = Path(sys.argv[1] if len(sys.argv) > 1 else "dist")
     out.mkdir(parents=True, exist_ok=True)
@@ -1535,6 +1579,9 @@ def main():
             (out / f"card-{repo.lower()}-{theme}.svg").write_text(
                 render_card(i, name, tagline, data, theme, now, serif), encoding="utf-8")
     write_llms_txt(out, projects_info, stats, dispatch_text, telemetry, now)
+    if "--featured" in sys.argv:
+        cached = {(USER.lower(), repo.lower()): data for repo, _, _, data in projects_info}
+        render_featured(out / "xray", now, serif, cached)
     print(f"wrote {len(list(out.glob('*.svg')))} svgs + llms.txt to {out}")
 
 

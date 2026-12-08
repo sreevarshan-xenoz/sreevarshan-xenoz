@@ -27,9 +27,12 @@ jobs:
         run: pip install fonttools brotli uharfbuzz pillow
 
       - name: Draw the year ring and project cards
-        run: python scripts/render.py dist
+        run: python scripts/render.py dist --featured
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Assemble the animated X-ray
+        run: node scripts/build-xray.cjs dist dist/xray
 
       - name: Publish to the output branch
         uses: crazy-max/ghaction-github-pages@v4.1.0
