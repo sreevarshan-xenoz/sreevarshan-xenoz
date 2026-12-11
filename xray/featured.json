@@ -1,0 +1,50 @@
+[
+  {
+    "name": "Pocketdesk",
+    "description": "Pocketdesk — your desktop from your phone. Low-latency remote desktop for Linux (Wayland-native) and Windows, with KDE Connect features, over LAN, Tailscale or iroh. Pure Rust server + native Android app; no port forwarding.",
+    "url": "https://github.com/sreevarshan-xenoz/Pocketdesk",
+    "asset": "featured-1",
+    "source": "pinned",
+    "folders": 220
+  },
+  {
+    "name": "project-friday",
+    "description": "Desktop assistant for Windows and Linux: press a key, ask about what's on screen or selected, get an answer or action. Rust core, free AI models by default, plus FRIDAY OS (an Arch-based ISO).",
+    "url": "https://github.com/sreevarshan-xenoz/project-friday",
+    "asset": "featured-2",
+    "source": "pinned",
+    "folders": 753
+  },
+  {
+    "name": "xencode",
+    "description": "Terminal-native Rust coding agent built for free, open-weight models. Local-first: your code stays on your machine — Ollama, llama.cpp, a free-tier Colab GPU, or any OpenAI-compatible endpoint.",
+    "url": "https://github.com/sreevarshan-xenoz/xencode",
+    "asset": "featured-3",
+    "source": "pinned",
+    "folders": 98
+  },
+  {
+    "name": "friday-mobile",
+    "description": "FRIDAY Mobile: your FRIDAY computer on your Android phone (screen, input, files, and answering FRIDAY). Built from Pocketdesk.",
+    "url": "https://github.com/sreevarshan-xenoz/friday-mobile",
+    "asset": "featured-4",
+    "source": "pinned",
+    "folders": 225
+  },
+  {
+    "name": "riya",
+    "description": "Riya: a personal AI butler with human-like emotions - research prototype",
+    "url": "https://github.com/sreevarshan-xenoz/riya",
+    "asset": "featured-5",
+    "source": "contributions",
+    "folders": 38
+  },
+  {
+    "name": "kestrel",
+    "description": "Kestrel prototype 1: small local assistant core (verifier-gated halting, knowledge store, write-gated memory)",
+    "url": "https://github.com/Kestrel-reseach/kestrel",
+    "asset": "featured-6",
+    "source": "contributions",
+    "folders": 7
+  }
+]
